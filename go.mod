@@ -6,7 +6,7 @@ require (
 	github.com/erh/vmodutils v0.4.0
 	github.com/golang/geo v0.0.0-20230421003525-6adc56603217
 	github.com/spf13/cobra v1.10.2
-	go.viam.com/rdk v1.17.0
+	go.viam.com/rdk v1.18.0
 	go.viam.com/test v1.2.5
 	go.viam.com/utils v0.17.1
 	golang.org/x/sync v0.25.0
