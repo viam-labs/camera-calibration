@@ -23,6 +23,7 @@ import (
 	"go.viam.com/rdk/components/arm"
 	"go.viam.com/rdk/components/posetracker"
 	"go.viam.com/rdk/logging"
+	"go.viam.com/rdk/motionplan"
 	"go.viam.com/rdk/motionplan/armplanning"
 	"go.viam.com/rdk/referenceframe"
 	"go.viam.com/rdk/resource"
@@ -103,6 +104,9 @@ type Config struct {
 	// system (typically an obstacle component). Lets operators keep workcell
 	// obstacles configured for normal operation while still running calibration.
 	AllowedCollisionObstacles []string `json:"allowed_collision_obstacles,omitempty"`
+	// FrozenFrames names movable frames (e.g. a gantry the arm rides on) that motion planning
+	// must hold at their current inputs, since only the arm is commanded during the sweep.
+	FrozenFrames []string `json:"frozen_frames,omitempty"`
 }
 
 // QualityGates are the thresholds the solve result must clear for auto-apply.
@@ -169,6 +173,14 @@ func (cfg *Config) Validate(path string) ([]string, []string, error) {
 	for i, name := range cfg.AllowedCollisionObstacles {
 		if name == "" {
 			return nil, nil, fmt.Errorf("allowed_collision_obstacles[%d] is empty; remove the entry or set an obstacle frame name", i)
+		}
+	}
+	for i, name := range cfg.FrozenFrames {
+		if name == "" {
+			return nil, nil, fmt.Errorf("frozen_frames[%d] is empty; remove the entry or set a movable frame name", i)
+		}
+		if name == cfg.Arm {
+			return nil, nil, fmt.Errorf("frozen_frames[%d] is the arm %q, which calibration must move", i, name)
 		}
 	}
 	return []string{cfg.Arm, cfg.PoseTracker}, nil, nil
@@ -877,44 +889,16 @@ func (h *handeye) buildFrameSystem(ctx context.Context) (*referenceframe.FrameSy
 		fs.RemoveFrame(f)
 		h.logger.Infof("handeye: removed obstacle frame %q from planning frame system (allowed_collision_obstacles)", name)
 	}
-	inputs, err := h.fsService.CurrentInputs(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("handeye: get frame system inputs: %w", err)
-	}
-	if err := freezeNonArmFrames(h.logger, fs, h.arm.Name().Name, inputs); err != nil {
-		return nil, fmt.Errorf("handeye: freeze non-arm frames: %w", err)
+	for _, name := range h.cfg.FrozenFrames {
+		f := fs.Frame(name)
+		if f == nil {
+			return nil, fmt.Errorf("handeye: frozen_frames entry %q is not a frame in the current frame system", name)
+		}
+		if len(f.DoF()) == 0 {
+			return nil, fmt.Errorf("handeye: frozen_frames entry %q has no degrees of freedom to freeze", name)
+		}
 	}
 	return fs, nil
-}
-
-// freezeNonArmFrames replaces every movable frame other than the arm with a static frame at its
-// current pose. Only the arm is commanded, so a plan that moves any other frame (e.g. a gantry the
-// arm rides on) would execute arm joints solved for a pose that never happens. Pinning via the
-// motion chain alone is not enough: armplanning still nudges out-of-chain frames to clear collisions.
-func freezeNonArmFrames(logger logging.Logger, fs *referenceframe.FrameSystem, armName string, inputs referenceframe.FrameSystemInputs) error {
-	for name, in := range inputs {
-		f := fs.Frame(name)
-		if name == armName || f == nil || len(f.DoF()) == 0 {
-			continue
-		}
-		pose, err := f.Transform(in)
-		if err != nil {
-			return fmt.Errorf("%q: %w", name, err)
-		}
-		geoms, err := f.Geometries(in)
-		if err != nil {
-			return fmt.Errorf("%q geometries: %w", name, err)
-		}
-		static, err := referenceframe.NewStaticFrameWithGeometries(name, pose, geoms.Geometries())
-		if err != nil {
-			return fmt.Errorf("%q: %w", name, err)
-		}
-		if err := fs.ReplaceFrame(static); err != nil {
-			return fmt.Errorf("%q: %w", name, err)
-		}
-		logger.Infof("handeye: holding frame %q at %v for planning; only the arm moves during calibration", name, in)
-	}
-	return nil
 }
 
 func (h *handeye) planAndExecute(ctx context.Context, fs *referenceframe.FrameSystem, target spatialmath.Pose, passID string) (planDur time.Duration, planErr, execErr error) {
@@ -934,10 +918,15 @@ func (h *handeye) planAndExecute(ctx context.Context, fs *referenceframe.FrameSy
 		armName: referenceframe.NewPoseInFrame(referenceframe.World, target),
 	}, nil)
 
+	constraints := motionplan.NewEmptyConstraints()
+	for _, name := range h.cfg.FrozenFrames {
+		constraints.AddFrozenFrameConstraint(motionplan.FrozenFrameConstraint{Frame: name})
+	}
 	req := &armplanning.PlanRequest{
 		FrameSystem: fs,
 		StartState:  startState,
 		Goals:       []*armplanning.PlanState{goalState},
+		Constraints: constraints,
 	}
 	planStart := time.Now()
 	plan, _, err := armplanning.PlanMotion(ctx, h.logger, req)
