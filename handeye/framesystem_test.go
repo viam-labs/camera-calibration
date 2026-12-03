@@ -108,7 +108,7 @@ func gantryCell(t *testing.T, gantryX float64) (*handeye, *[][]referenceframe.In
 	}
 	return &handeye{
 		logger:    logging.NewTestLogger(t),
-		cfg:       &Config{SaveSlowPlanThresholdMs: math.MaxInt32},
+		cfg:       &Config{SaveSlowPlanThresholdMs: math.MaxInt32, FrozenFrames: []string{"gantry-1"}},
 		arm:       a,
 		fsService: fsSvc,
 	}, &executed
@@ -148,40 +148,36 @@ func TestPlanAndExecuteReachesTargetWithGantryFixed(t *testing.T) {
 	test.That(t, spatialmath.PoseAlmostCoincidentEps(got.(*referenceframe.PoseInFrame).Pose(), target, 1), test.ShouldBeTrue)
 }
 
-func TestFreezeNonArmFramesKeepsGantryGeometryInPlace(t *testing.T) {
-	h, _ := gantryCell(t, 1000)
-	inputs, err := h.fsService.CurrentInputs(context.Background())
-	test.That(t, err, test.ShouldBeNil)
-	raw, err := framesystem.NewFromService(context.Background(), h.fsService, nil)
-	test.That(t, err, test.ShouldBeNil)
-	before, err := referenceframe.FrameSystemGeometries(raw, inputs)
-	test.That(t, err, test.ShouldBeNil)
-
+func TestPlanAndExecuteHoldsGantryAtNonZeroSlide(t *testing.T) {
+	h, executed := gantryCell(t, 1000)
 	fs, err := h.buildFrameSystem(context.Background())
 	test.That(t, err, test.ShouldBeNil)
-	test.That(t, fs.Frame("gantry-1").DoF(), test.ShouldBeEmpty)
-	test.That(t, len(fs.Frame("arm").DoF()), test.ShouldEqual, 6)
-	after, err := referenceframe.FrameSystemGeometries(fs, referenceframe.FrameSystemInputs{"arm": inputs["arm"]})
-	test.That(t, err, test.ShouldBeNil)
 
-	world := func(m map[string]*referenceframe.GeometriesInFrame) spatialmath.Pose {
-		for _, gif := range m {
-			for _, g := range gif.Geometries() {
-				if g.Label() == gantryTestGeomLabel || g.Label() == "gantry-1:"+gantryTestGeomLabel {
-					return g.Pose()
-				}
-			}
-		}
-		t.Fatalf("rail geometry not found in %v", m)
-		return nil
-	}
-	test.That(t, spatialmath.PoseAlmostEqual(world(before), world(after)), test.ShouldBeTrue)
-	test.That(t, world(after).Point().X, test.ShouldAlmostEqual, 2500)
+	target := spatialmath.NewPose(r3.Vector{X: 1400, Y: 300, Z: 300}, &spatialmath.OrientationVectorDegrees{OZ: -1})
+	_, planErr, execErr := h.planAndExecute(context.Background(), fs, target, "test")
+	test.That(t, planErr, test.ShouldBeNil)
+	test.That(t, execErr, test.ShouldBeNil)
+	test.That(t, *executed, test.ShouldNotBeEmpty)
+
+	final := (*executed)[len(*executed)-1]
+	inputs := referenceframe.FrameSystemInputs{"gantry-1": {1000}, "arm": final}.ToLinearInputs()
+	got, err := fs.Transform(inputs, referenceframe.NewPoseInFrame("arm", spatialmath.NewZeroPose()), referenceframe.World)
+	test.That(t, err, test.ShouldBeNil)
+	test.That(t, spatialmath.PoseAlmostCoincidentEps(got.(*referenceframe.PoseInFrame).Pose(), target, 1), test.ShouldBeTrue)
+}
+
+func TestBuildFrameSystemRejectsUnknownFrozenFrame(t *testing.T) {
+	h, _ := gantryCell(t, 0)
+	h.cfg.FrozenFrames = []string{"nope"}
+	_, err := h.buildFrameSystem(context.Background())
+	test.That(t, err, test.ShouldNotBeNil)
+	test.That(t, err.Error(), test.ShouldContainSubstring, `frozen_frames entry "nope"`)
 }
 
 func TestPlanAndExecuteRejectsPlanThatMovesNonArmFrame(t *testing.T) {
 	h, executed := gantryCell(t, 0)
-	unfrozen, err := framesystem.NewFromService(context.Background(), h.fsService, nil)
+	h.cfg.FrozenFrames = nil
+	unfrozen, err := h.buildFrameSystem(context.Background())
 	test.That(t, err, test.ShouldBeNil)
 
 	outOfArmReach := spatialmath.NewPose(r3.Vector{X: 2000, Y: 300, Z: 300}, &spatialmath.OrientationVectorDegrees{OZ: -1})
