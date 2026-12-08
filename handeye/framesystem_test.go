@@ -120,7 +120,7 @@ func TestPlanAndExecuteCannotUseGantryToReachTarget(t *testing.T) {
 	test.That(t, err, test.ShouldBeNil)
 
 	outOfArmReach := spatialmath.NewPose(r3.Vector{X: 2000, Y: 300, Z: 300}, &spatialmath.OrientationVectorDegrees{OZ: -1})
-	_, planErr, execErr := h.planAndExecute(context.Background(), fs, outOfArmReach, "test")
+	_, planErr, execErr := h.planAndExecute(context.Background(), fs, h.armPoseGoal(outOfArmReach), "test")
 	test.That(t, execErr, test.ShouldBeNil)
 	test.That(t, planErr, test.ShouldNotBeNil)
 	test.That(t, planErr.Error(), test.ShouldContainSubstring, "too far")
@@ -133,7 +133,7 @@ func TestPlanAndExecuteReachesTargetWithGantryFixed(t *testing.T) {
 	test.That(t, err, test.ShouldBeNil)
 
 	target := spatialmath.NewPose(r3.Vector{X: 400, Y: 300, Z: 300}, &spatialmath.OrientationVectorDegrees{OZ: -1})
-	_, planErr, execErr := h.planAndExecute(context.Background(), fs, target, "test")
+	_, planErr, execErr := h.planAndExecute(context.Background(), fs, h.armPoseGoal(target), "test")
 	test.That(t, planErr, test.ShouldBeNil)
 	test.That(t, execErr, test.ShouldBeNil)
 	test.That(t, *executed, test.ShouldNotBeEmpty)
@@ -154,7 +154,7 @@ func TestPlanAndExecuteHoldsGantryAtNonZeroSlide(t *testing.T) {
 	test.That(t, err, test.ShouldBeNil)
 
 	target := spatialmath.NewPose(r3.Vector{X: 1400, Y: 300, Z: 300}, &spatialmath.OrientationVectorDegrees{OZ: -1})
-	_, planErr, execErr := h.planAndExecute(context.Background(), fs, target, "test")
+	_, planErr, execErr := h.planAndExecute(context.Background(), fs, h.armPoseGoal(target), "test")
 	test.That(t, planErr, test.ShouldBeNil)
 	test.That(t, execErr, test.ShouldBeNil)
 	test.That(t, *executed, test.ShouldNotBeEmpty)
@@ -181,7 +181,7 @@ func TestPlanAndExecuteRejectsPlanThatMovesNonArmFrame(t *testing.T) {
 	test.That(t, err, test.ShouldBeNil)
 
 	outOfArmReach := spatialmath.NewPose(r3.Vector{X: 2000, Y: 300, Z: 300}, &spatialmath.OrientationVectorDegrees{OZ: -1})
-	_, planErr, execErr := h.planAndExecute(context.Background(), unfrozen, outOfArmReach, "test")
+	_, planErr, execErr := h.planAndExecute(context.Background(), unfrozen, h.armPoseGoal(outOfArmReach), "test")
 	test.That(t, planErr, test.ShouldBeNil)
 	test.That(t, execErr, test.ShouldNotBeNil)
 	test.That(t, execErr.Error(), test.ShouldContainSubstring, `plan moves frame "gantry-1"`)
