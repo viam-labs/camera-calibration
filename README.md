@@ -85,7 +85,7 @@ The camera's `frame.parent` should be `world` (or `<arm>_origin`), not the arm.
 
 ### Step 5: Position the arm
 
-Manually move the arm so the camera has a clean, close view of the whole board. Board should fill 40-70% of the frame, all corners visible. This becomes the starting pose — the arm returns here after calibrating.
+Manually move the arm so the camera has a clean, close view of the whole board. Board should fill 40-70% of the frame, all corners visible. This becomes the starting pose. After calibrating, whether it succeeds or fails, the arm returns here on a planned path that respects obstacles, `allowed_collision_obstacles`, and `frozen_frames`, like the sweep moves. If no collision-free path exists, the arm stays where it is and an error is logged.
 
 ### Step 6: Run calibrate
 

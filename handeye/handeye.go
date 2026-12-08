@@ -391,7 +391,8 @@ func (h *handeye) runCalibration(ctx context.Context) {
 		fail(cerr)
 		return
 	}
-	defer h.returnToStartingPose(ctx, startingJoints)
+	passID := fmt.Sprintf("camera-calibration-%d", time.Now().Unix())
+	defer h.returnToStartingPose(ctx, startingJoints, passID)
 
 	seedRes, err := h.seed(ctx)
 	if err != nil {
@@ -534,7 +535,7 @@ func (h *handeye) runCalibration(ctx context.Context) {
 		return true
 	}
 
-	stations, err := h.sweepAndCapture(ctx, h.cfg.MaxPoses, nextPose, onCaptured, shouldStop)
+	stations, err := h.sweepAndCapture(ctx, passID, h.cfg.MaxPoses, nextPose, onCaptured, shouldStop)
 	if visParams != nil {
 		h.logger.Infof("handeye: visibility pre-filter rejected %d candidate poses before planning", prefilterRejections)
 	}
@@ -720,12 +721,23 @@ func (h *handeye) checkArmHealth(ctx context.Context, attempt int) error {
 	return nil
 }
 
-func (h *handeye) returnToStartingPose(ctx context.Context, joints []referenceframe.Input) {
+func (h *handeye) returnToStartingPose(ctx context.Context, joints []referenceframe.Input, passID string) {
 	if ctx.Err() != nil {
 		return
 	}
-	if err := h.arm.MoveThroughJointPositions(ctx, [][]referenceframe.Input{joints}, nil, nil); err != nil {
-		h.logger.Warnf("handeye: failed to return arm to starting pose: %v", err)
+	fs, err := h.buildFrameSystem(ctx)
+	if err != nil {
+		h.logger.Errorf("handeye: not returning arm to starting pose, leaving it in place: %v", err)
+		return
+	}
+	goal := armplanning.NewPlanState(nil, referenceframe.FrameSystemInputs{h.arm.Name().Name: joints})
+	_, planErr, execErr := h.planAndExecute(ctx, fs, goal, passID)
+	if planErr != nil {
+		h.logger.Errorf("handeye: no collision-free path back to starting pose, leaving arm in place: %v", planErr)
+		return
+	}
+	if execErr != nil {
+		h.logger.Errorf("handeye: failed to return arm to starting pose: %v", execErr)
 		return
 	}
 	h.logger.Info("handeye: returned arm to starting pose")
@@ -757,13 +769,12 @@ func (h *handeye) cancel(ctx context.Context) (map[string]interface{}, error) {
 	return map[string]interface{}{"cancelled": true, "was_running": true}, nil
 }
 
-func (h *handeye) sweepAndCapture(ctx context.Context, targetCount int, nextPose func() (spatialmath.Pose, error), onCaptured func(spatialmath.Pose), shouldStop func([]map[string]interface{}) bool) ([]map[string]interface{}, error) {
+func (h *handeye) sweepAndCapture(ctx context.Context, passID string, targetCount int, nextPose func() (spatialmath.Pose, error), onCaptured func(spatialmath.Pose), shouldStop func([]map[string]interface{}) bool) ([]map[string]interface{}, error) {
 	fs, err := h.buildFrameSystem(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	passID := fmt.Sprintf("camera-calibration-%d", time.Now().Unix())
 	stations := make([]map[string]interface{}, 0, targetCount)
 	settleDur := time.Duration(h.cfg.SettleSeconds * float64(time.Second))
 	attempt := 0
@@ -804,7 +815,7 @@ func (h *handeye) sweepAndCapture(ctx context.Context, targetCount int, nextPose
 			return nil, fmt.Errorf("handeye: attempt %d next pose: %w", attempt, err)
 		}
 
-		planDur, planErr, execErr := h.planAndExecute(ctx, fs, target, passID)
+		planDur, planErr, execErr := h.planAndExecute(ctx, fs, h.armPoseGoal(target), passID)
 		totalPlanDur += planDur
 		if execErr != nil {
 			return nil, fmt.Errorf("handeye: attempt %d execute failed, halting sweep: %w", attempt, execErr)
@@ -901,7 +912,13 @@ func (h *handeye) buildFrameSystem(ctx context.Context) (*referenceframe.FrameSy
 	return fs, nil
 }
 
-func (h *handeye) planAndExecute(ctx context.Context, fs *referenceframe.FrameSystem, target spatialmath.Pose, passID string) (planDur time.Duration, planErr, execErr error) {
+func (h *handeye) armPoseGoal(target spatialmath.Pose) *armplanning.PlanState {
+	return armplanning.NewPlanState(referenceframe.FrameSystemPoses{
+		h.arm.Name().Name: referenceframe.NewPoseInFrame(referenceframe.World, target),
+	}, nil)
+}
+
+func (h *handeye) planAndExecute(ctx context.Context, fs *referenceframe.FrameSystem, goal *armplanning.PlanState, passID string) (planDur time.Duration, planErr, execErr error) {
 	armName := h.arm.Name().Name
 	fsInputs, err := h.fsService.CurrentInputs(ctx)
 	if err != nil {
@@ -914,9 +931,6 @@ func (h *handeye) planAndExecute(ctx context.Context, fs *referenceframe.FrameSy
 	}
 
 	startState := armplanning.NewPlanState(nil, fsInputs)
-	goalState := armplanning.NewPlanState(referenceframe.FrameSystemPoses{
-		armName: referenceframe.NewPoseInFrame(referenceframe.World, target),
-	}, nil)
 
 	constraints := motionplan.NewEmptyConstraints()
 	for _, name := range h.cfg.FrozenFrames {
@@ -925,7 +939,7 @@ func (h *handeye) planAndExecute(ctx context.Context, fs *referenceframe.FrameSy
 	req := &armplanning.PlanRequest{
 		FrameSystem: fs,
 		StartState:  startState,
-		Goals:       []*armplanning.PlanState{goalState},
+		Goals:       []*armplanning.PlanState{goal},
 		Constraints: constraints,
 	}
 	planStart := time.Now()
