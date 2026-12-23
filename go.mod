@@ -6,9 +6,9 @@ require (
 	github.com/erh/vmodutils v0.4.0
 	github.com/golang/geo v0.0.0-20230421003525-6adc56603217
 	github.com/spf13/cobra v1.10.2
-	go.viam.com/rdk v1.20.0
+	go.viam.com/rdk v1.21.0
 	go.viam.com/test v1.2.5
-	go.viam.com/utils v0.17.1
+	go.viam.com/utils v0.18.0
 	golang.org/x/sync v0.25.0
 	gonum.org/v1/gonum v0.17.0
 )
@@ -280,7 +280,7 @@ require (
 	go.uber.org/goleak v1.3.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
 	go.uber.org/zap v1.28.0 // indirect
-	go.viam.com/api v0.1.622 // indirect
+	go.viam.com/api v0.1.623 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	go4.org/unsafe/assume-no-moving-gc v0.0.0-20230525183740-e7c30c78aeb2 // indirect
 	golang.org/x/crypto v0.61.0 // indirect
@@ -299,7 +299,7 @@ require (
 	google.golang.org/api v0.271.0 // indirect
 	google.golang.org/genproto v0.0.0-20260128011058-8636f8732409 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20260921155816-b14227669459 // indirect
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20261214173527-5f09e1c32006 // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20261221170044-6871568f69e5 // indirect
 	google.golang.org/grpc v1.86.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1 // indirect
